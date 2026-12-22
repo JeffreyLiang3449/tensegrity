@@ -2,12 +2,14 @@ import numpy as np
 from vpython import *
 # from matplotlib.figure import Figure
 
-import rospy
+import rclpy
+from rclpy.node import Node
 from tensegrity.msg import NodesStamped
 from Tensegrity_model_inputs import inPairs_3, number_of_rods, L, inNodes_3
 
-class Visualizer:
+class Visualizer(Node):
     def __init__(self):
+        super.__init__('reconstruction_plotter')
         scene = canvas(width=1904,height=1066)
         scene.autoscale = False
         scene.center = vec(0,0,0)
@@ -47,7 +49,7 @@ class Visualizer:
         self.cab7_sr = cylinder(pos = self.node0_sr.pos, axis = self.node3_sr.pos-self.node0_sr.pos, radius = cab_radius, color = self.cab0_sr.color)
         self.cab8_sr = cylinder(pos = self.node1_sr.pos, axis = self.node4_sr.pos-self.node1_sr.pos, radius = cab_radius, color = self.cab0_sr.color)
 
-        reconstruction_sub = rospy.Subscriber('/reconstruction_msg', NodesStamped, self.callback)
+        self.reconstruction_sub = rclpy.create_subscription(NodesStamped, '/reconstruction_msg', self.callback, 10)
 
     def callback(self,msg):
         nodes = np.array([[node.x,node.y,node.z] for node in msg.reconstructed_nodes])
@@ -99,6 +101,8 @@ class Visualizer:
         return x_sr,y_sr,z_sr
 
 if __name__ == '__main__':
-    rospy.init_node('reconstruction_plotter')
+    rclpy.init()
     vis = Visualizer()
-    rospy.spin()
+    rclpy.spin(vis)
+    vis.destroy_node()
+    rclpy.shutdown()

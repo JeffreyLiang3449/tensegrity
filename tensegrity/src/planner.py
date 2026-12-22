@@ -2,9 +2,9 @@
 import os
 import numpy as np
 import pickle
-import rospy
-import rospkg
-import rosnode
+import rclpy
+from rclpy.node import Node
+from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Point
 from tensegrity.msg import State, Action
 from tensegrity_perception.srv import GetPose, GetPoseRequest, GetPoseResponse, GetBarHeight
@@ -12,16 +12,17 @@ from astar import astar
 from scipy.spatial.transform import Rotation as R
 from Tensegrity_model_inputs import *
 
-class MotionPlanner:
+class MotionPlanner(Node):
 
 	def __init__(self, start, goal, boundary, obstacles=[], heur_type = "dist"):
+		super.__init__('motion_planner')
 		sub_topic = '/state_msg'
 		pub_topic = '/action_msg'
-		self.sub = rospy.Subscriber(sub_topic,State,self.callback)
-		self.pub = rospy.Publisher(pub_topic,Action,queue_size=10)
+		self.sub = self.create_subscription(State,sub_topic,self.callback,10)
+		self.pub = self.create_publisher(Action,pub_topic,10)
 
 		# load state-action transition dictionary
-		package_path = rospkg.RosPack().get_path('tensegrity')
+		package_path = get_package_share_directory('tensegrity')
 		filepath = os.path.join(package_path,'calibration/legacy_motion_primitives.pkl')
 		# filepath = os.path.join(package_path,'calibration/new_platform_transformation_table.pkl')
 		with open(filepath,'rb') as f:
@@ -75,7 +76,7 @@ class MotionPlanner:
 		print('Action ' + str(self.count))
 
 		# if tracking is available
-		if '/tracking_service' in rosnode.get_node_names():
+		if '/tracking_service' in [f"{ns.rstrip('/')}/{name}" for name, ns in self.get_node_names_and_namespaces()]:
 			# get pose to check if we deviated from the plan
 			COM,axis,self.endcaps = self.get_pose()
 		
@@ -134,7 +135,7 @@ class MotionPlanner:
 			self.action_sequence = self.int_path_to_string_path(path)
 
 	def run(self, rate):
-		while not rospy.is_shutdown():
+		while rclpy.ok():
 			rate.sleep()
 
 	def get_pose(self):
@@ -146,9 +147,9 @@ class MotionPlanner:
 		try:
 			request = GetPoseRequest()
 			get_pose_srv = rospy.ServiceProxy(service_name, GetPose)
-			rospy.loginfo("Request sent. Waiting for response...")
+			self.get_logger().info("Request sent. Waiting for response...")
 			response: GetPoseResponse = get_pose_srv(request)
-			rospy.loginfo(f"Got response. Request success: {response.success}")
+			self.get_logger().info(f"Got response. Request success: {response.success}")
 			if response.success:
 				for pose in response.poses:
 					

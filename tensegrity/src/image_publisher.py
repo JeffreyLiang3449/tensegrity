@@ -8,7 +8,8 @@ import numpy as np
 import cv2
 import json
 
-import rospy
+import rclpy
+from rclpy.node import Node
 from cv_bridge import CvBridge
 from sensor_msgs.msg import Image
 
@@ -20,9 +21,10 @@ from sensor_msgs.msg import Image
 
 # from run_tensegrity_tracking import get_pose
 
-class RealSenseCamera:
+class RealSenseCamera(Node):
 
     def __init__(self, config=None):
+        super.__init__('realsense')
         if config is not None:
             self.config = config
         else:
@@ -45,8 +47,9 @@ class RealSenseCamera:
             self.bridge = CvBridge()
 
             # ros publisher
-            self.color_im_pub = rospy.Publisher('rgb_images', Image, queue_size=6)
-            self.depth_im_pub = rospy.Publisher('depth_images', Image, queue_size=6)
+            self.color_im_pub = self.create_publisher(Image, 'rgb_images', 6)
+            self.depth_im_pub = self.create_publisher(Image, 'depth_images', 6)
+            self.timer = self.create_timer(1/30, self.run(30, 'images'))
 
             # self.cam_ext = np.array([[-9.98945777e-01, -4.16785258e-02,  1.92415053e-02,  7.09414767e-01],
             #                          [-4.16669873e-02,  9.99131053e-01,  1.00035678e-03,  6.28713551e-01],
@@ -106,7 +109,7 @@ class RealSenseCamera:
         count = 0
         try:
             cv2.namedWindow('RealSense', cv2.WINDOW_AUTOSIZE)
-            while not rospy.is_shutdown():
+            while rclpy.ok():
                 frames = pipeline.wait_for_frames()
                 aligned_frames = align.process(frames)
                 depth_frame = aligned_frames.get_depth_frame()
@@ -119,7 +122,7 @@ class RealSenseCamera:
                 depth_image = np.asanyarray(depth_frame.get_data())
                 color_image = np.asanyarray(color_frame.get_data())
 
-                timestamp = rospy.get_rostime()
+                timestamp = self.get_clock().now()
                 color_msg = self.bridge.cv2_to_imgmsg(cv2.cvtColor(color_image, cv2.COLOR_BGR2RGB), 'rgb8')
                 # color_msg = self.bridge.cv2_to_imgmsg(color_image, 'rgb8')
                 depth_msg = self.bridge.cv2_to_imgmsg(depth_image, 'mono16')
@@ -176,7 +179,8 @@ class RealSenseCamera:
             pipeline.stop()
 
 if __name__ == '__main__':
-    rospy.init_node("realsense")
-    rate = rospy.Rate(30)
+    rclpy.init()
     camera = RealSenseCamera()
-    camera.run(rate, 'images')
+    rclpy.spin(camera)
+    camera.destroy_node()
+    rclpy.shutdown()
