@@ -4,6 +4,7 @@ import numpy as np
 import pickle
 import rclpy
 from rclpy.node import Node
+from rclpy.task import Future
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Point
 from tensegrity.msg import State, Action
@@ -79,41 +80,49 @@ class MotionPlanner(Node):
 		# if tracking is available
 		if '/tracking_service' in [f"{ns.rstrip('/')}/{name}" for name, ns in self.get_node_names_and_namespaces()]:
 			# get pose to check if we deviated from the plan
-			COM,axis,self.endcaps = self.get_pose()
-		
-			# if we did, re-run the planner
-			print('I could replan here')
-			if True: # replace this with a reasonable condition
-				self.current_state = (float(COM[0]),float(COM[1]),float(np.arctan2(axis[1],axis[0])))
-				self.Astar()
+			# COM,axis,self.endcaps = self.get_pose()
+			pose_future = self.get_pose()
 
-				# add current COM
-				self.COMs = [COM] + [[x,y] for x,y,_ in self.expected_path]
-				self.PAs = [axis] + [[np.cos(theta),np.sin(theta)] for _,_,theta in self.expected_path]
+			def get_pose_callback(future):
+				try:
+					pose_result = future.result()
+					# if we did, re-run the planner
+					print('I could replan here')
+					if True: # replace this with a reasonable condition
+						self.current_state = (float(COM[0]),float(COM[1]),float(np.arctan2(axis[1],axis[0])))
+						self.Astar()
 
-		# publish results
-		action_msg = Action()
-		for act in self.action_sequence:
-			action_msg.actions.append(act)
-		for x,y in self.COMs:
-			point = Point()
-			point.x = x
-			point.y = y
-			action_msg.COMs.append(point)
-		for x,y,z in self.endcaps:
-			point = Point()
-			point.x = x
-			point.y = y
-			point.z = z
-			action_msg.endcaps.append(point)
-		for x,y in self.PAs:
-			point = Point()
-			point.x = x
-			point.y = y
-			action_msg.PAs.append(point)
-		self.pub.publish(action_msg)
-		self.action_sequence.pop(0)
-		self.count += 1
+						# add current COM
+						self.COMs = [COM] + [[x,y] for x,y,_ in self.expected_path]
+						self.PAs = [axis] + [[np.cos(theta),np.sin(theta)] for _,_,theta in self.expected_path]
+
+					# publish results
+					action_msg = Action()
+					for act in self.action_sequence:
+						action_msg.actions.append(act)
+					for x,y in self.COMs:
+						point = Point()
+						point.x = x
+						point.y = y
+						action_msg.COMs.append(point)
+					for x,y,z in self.endcaps:
+						point = Point()
+						point.x = x
+						point.y = y
+						point.z = z
+						action_msg.endcaps.append(point)
+					for x,y in self.PAs:
+						point = Point()
+						point.x = x
+						point.y = y
+						action_msg.PAs.append(point)
+					self.pub.publish(action_msg)
+					self.action_sequence.pop(0)
+					self.count += 1
+				except Exception as e:
+					self.get_logger().error(f'Failed to get pose: {e}')
+
+			pose_future.add_done_callback(get_pose_callback)
 	
 	def int_path_to_string_path(self, int_path):
 		return [self.primitives[i] for i in int_path]
@@ -135,9 +144,9 @@ class MotionPlanner(Node):
 		if len(path) > 0:
 			self.action_sequence = self.int_path_to_string_path(path)
 
-	def run(self, rate):
-		while rclpy.ok():
-			rate.sleep()
+	# def run(self, rate):
+	# 	while rclpy.ok():
+	# 		rate.sleep()
 
 	def get_pose(self):
 		service_name = "get_pose"
@@ -145,39 +154,42 @@ class MotionPlanner(Node):
 		vectors = np.array([[0.0,0.0,0.0]])
 		centers = []
 		endcaps = []
-		try:
-			if not self.get_pose_request.service_is_ready():
-				self.get_logger().warn('Service not available')
-				return
-			
-			request = GetPose.Request()
-			future = self.get_pose_request.call_async(request)
-			self.get_logger().info("Request sent. Waiting for response...")
-			future.add_done_callback(self.get_pose_callback)
+		
+		request = GetPose.Request()
+		service_future = self.get_pose_request.call_async(request)
+		self.get_logger().info("Request sent. Waiting for response...")
+		pose_future = Future()
+
+		def calc_pose(future):
 			self.get_logger().info(f"Got response. Request success: {response.success}")
-			if response.success:
-				for pose in response.poses:
-					
-					rotation_matrix = R.from_quat([pose.orientation.x, pose.orientation.y, pose.orientation.z,pose.orientation.w]).as_matrix()
-					
-					unit_vector = rotation_matrix[:,2]
-					center = [pose.position.x,pose.position.y,pose.position.z]
-					endcaps.append(np.array(center) + L/2*unit_vector)
-					endcaps.append(np.array(center) - L/2*unit_vector)
-					
-					centers.append(center)
-					vectors += unit_vector
-			COM = np.mean(np.array(centers),axis=0)
-			principal_axis = vectors/np.linalg.norm(vectors)
-			endcaps = np.array(endcaps)/100 # convert to meters
-			# reformat COM and PA
-			COM = np.reshape(COM[0:2],(2,1))
-			principal_axis = principal_axis[:,0:2]
-			principal_axis = np.reshape(principal_axis,(2,1))
-		except rospy.ServiceException as e:
-			rospy.loginfo(f"Service call failed: {e}")
-		return COM, principal_axis, endcaps
-	
+			try:
+				response = future.result()
+				if response.success:
+					for pose in response.poses:
+						
+						rotation_matrix = R.from_quat([pose.orientation.x, pose.orientation.y, pose.orientation.z,pose.orientation.w]).as_matrix()
+						
+						unit_vector = rotation_matrix[:,2]
+						center = [pose.position.x,pose.position.y,pose.position.z]
+						endcaps.append(np.array(center) + L/2*unit_vector)
+						endcaps.append(np.array(center) - L/2*unit_vector)
+						
+						centers.append(center)
+						vectors += unit_vector
+				COM = np.mean(np.array(centers),axis=0)
+				principal_axis = vectors/np.linalg.norm(vectors)
+				endcaps = np.array(endcaps)/100 # convert to meters
+				# reformat COM and PA
+				COM = np.reshape(COM[0:2],(2,1))
+				principal_axis = principal_axis[:,0:2]
+				principal_axis = np.reshape(principal_axis,(2,1))
+				pose_future.set_result((COM, principal_axis, endcaps))
+			except Exception as e:
+				pose_future.set_exception(e)
+
+		service_future.add_done_callback(self.calc_pose)
+		return pose_future
+
 	def rotation_angle_from_matrix(self, matrix):
 		"""
 		Calculate the rotation angle in radians from a 2D rotation matrix using NumPy.
@@ -256,7 +268,10 @@ if __name__ == '__main__':
 	# obstacles = ((0.5,0.3),(0.5,0.5),(1.1,0.5),(1.1,0.4))
 	# boundary = (-1,3,-0.2,1.4)
 
-	rospy.init_node('motion_planner')
+	rclpy.init()
 	planner = MotionPlanner(start, goal, boundary, obstacles, heur_type="dist")
-	rate = rospy.Rate(30)
-	planner.run(rate)
+	rclpy.spin(planner)
+	planner.destroy_node()
+	rclpy.shutdown()
+	# rate = rospy.Rate(30)
+	# planner.run(rate)
