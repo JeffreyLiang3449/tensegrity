@@ -7,7 +7,7 @@ from rclpy.node import Node
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Point
 from tensegrity.msg import State, Action
-from tensegrity_perception.srv import GetPose, GetPoseRequest, GetPoseResponse, GetBarHeight
+from tensegrity_perception.srv import GetPose, GetBarHeight
 from astar import astar
 from scipy.spatial.transform import Rotation as R
 from Tensegrity_model_inputs import *
@@ -20,6 +20,7 @@ class MotionPlanner(Node):
 		pub_topic = '/action_msg'
 		self.sub = self.create_subscription(State,sub_topic,self.callback,10)
 		self.pub = self.create_publisher(Action,pub_topic,10)
+		self.get_pose_request = self.create_client(GetPose, 'get_pose')
 
 		# load state-action transition dictionary
 		package_path = get_package_share_directory('tensegrity')
@@ -145,10 +146,14 @@ class MotionPlanner(Node):
 		centers = []
 		endcaps = []
 		try:
-			request = GetPoseRequest()
-			get_pose_srv = rospy.ServiceProxy(service_name, GetPose)
+			if not self.get_pose_request.service_is_ready():
+				self.get_logger().warn('Service not available')
+				return
+			
+			request = GetPose.Request()
+			future = self.get_pose_request.call_async(request)
 			self.get_logger().info("Request sent. Waiting for response...")
-			response: GetPoseResponse = get_pose_srv(request)
+			future.add_done_callback(self.get_pose_callback)
 			self.get_logger().info(f"Got response. Request success: {response.success}")
 			if response.success:
 				for pose in response.poses:

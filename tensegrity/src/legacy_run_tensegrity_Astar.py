@@ -15,13 +15,13 @@ import scipy.spatial
 from scipy import spatial
 
 # ROS messages
-import rclpy
-from rclpy.node import Node
+import rospy
 # from tensegrity.msg import Motor, Info, MotorsStamped, Sensor, SensorsStamped, Imu, ImuStamped, Node, NodesStamped
 from tensegrity.msg import Motor, Info, Sensor, Imu, Node, Trajectory, TensegrityStamped, State, Action
-from ament_index_python.packages import get_package_share_directory
+import rospkg
 
 # tracking
+import rosgraph
 import cv_bridge
 from std_msgs.msg import Float64MultiArray
 from tensegrity_perception.srv import InitTracker, InitTrackerRequest, InitTrackerResponse
@@ -986,12 +986,11 @@ def mpc_callback(msg):
 
 if __name__ == '__main__':
     # init ROS stuff
-    rclpy.init()
-    tensegrity = Node('tensegrity')
+    rospy.init_node('tensegrity')
 
-    control_pub = tensegrity.create_publisher(TensegrityStamped,'control_msg',100)
-    state_pub = tensegrity.create_publisher(State,'/state_msg',10)
-    action_sub = tensegrity.create_subscription(Action,'/action_msg',mpc_callback,10)
+    control_pub = rospy.Publisher('control_msg',TensegrityStamped,queue_size=100)
+    state_pub = rospy.Publisher('/state_msg',State,queue_size=10)
+    action_sub = rospy.Subscriber('/action_msg',Action,mpc_callback)
 
     # strain_pub = rospy.Publisher('strain_msg',SensorsStamped,queue_size=100)
     # imu_pub = rospy.Publisher('imu_msg',ImuStamped,queue_size=10)
@@ -1008,7 +1007,8 @@ if __name__ == '__main__':
     is_tracker_initialized = False
 
     # find the directory on the local machine
-    package_path = get_package_share_directory('tensegrity')
+    rospack = rospkg.RosPack()
+    package_path = rospack.get_path('tensegrity')
 
     with open(os.path.join(package_path,'calibration/legacy_motion_primitives.pkl'),'rb') as f:
         action_dict = pickle.load(f)
