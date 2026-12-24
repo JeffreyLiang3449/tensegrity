@@ -85,7 +85,7 @@ class MotionPlanner(Node):
 
 			def get_pose_callback(future):
 				try:
-					pose_result = future.result()
+					COM,axis,self.endcaps = future.result()
 					# if we did, re-run the planner
 					print('I could replan here')
 					if True: # replace this with a reasonable condition

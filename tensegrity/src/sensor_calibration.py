@@ -9,8 +9,9 @@ import xlrd
 import numpy as np
 from pynput import keyboard
 from scipy.spatial.transform import Rotation as R
-import rospy
-import rospkg
+import rclpy
+from rclpy.node import Node
+from ament_index_python.packages import get_package_share_directory
 import socket
 #from tensegrity.msg import Motor, Info, MotorsStamped, Sensor, SensorsStamped, Imu, ImuStamped
 from tensegrity.msg import Motor, Info, Sensor, Imu, TensegrityStamped
@@ -20,8 +21,9 @@ from tensegrity.msg import Motor, Info, Sensor, Imu, TensegrityStamped
 class FileError(Exception):
     pass
 
-class TensegrityRobot:
+class TensegrityRobot(Node):
     def __init__(self):
+        super.__init__('tensegrity')
         self.num_sensors = 9
         self.num_motors = 6
         self.num_imus = 2
@@ -89,10 +91,9 @@ class TensegrityRobot:
         self.my_listener = keyboard.Listener(on_press=self.on_press, on_release=self.on_release)
         self.my_listener.start()
         
-        rospy.init_node('tensegrity')
-        self.control_pub = rospy.Publisher('control_msg', TensegrityStamped, queue_size=10) ## correct ??
+        self.control_pub = self.create_publisher('control_msg', TensegrityStamped, queue_size=10) ## correct ??
 
-        package_path = rospkg.RosPack().get_path('tensegrity')
+        package_path = get_package_share_directory('tensegrity')
         calibration_file = os.path.join(package_path,'calibration/new_calibration.json')
         
         #self.m = np.array([0.04437, 0.06207, 0.02356, 0.04440, 0.04681, 0.05381, 0.02841, 0.03599, 0.03844])
@@ -180,7 +181,7 @@ class TensegrityRobot:
         # strain_msg = SensorsStamped()
         # imu_msg = ImuStamped()
         # get timestamp
-        timestamp = rospy.Time.now()
+        timestamp = self.get_clock().now()
         control_msg.header.stamp = timestamp
         # strain_msg.header.stamp = timestamp
         # imu_msg.header.stamp = timestamp

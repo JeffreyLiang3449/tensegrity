@@ -2,8 +2,9 @@
 import os
 import sys
 import json
-import rospy
-import rospkg
+import rclpy
+from rclpy.node import Node
+from ament_index_python.packages import get_package_share_directory
 import numpy as np
 from pynput import keyboard
 from tensegrity.msg import TensegrityStamped
@@ -85,18 +86,19 @@ def on_press(key):
     if key == keyboard.KeyCode.from_char('q'):
         quit = True
 
-class SensorListener:
+class SensorListener(Node):
 
     def __init__(self,num_sensors=9):
+        super.__init__('Calibrator')
         self.capacitance = [0]*num_sensors
         self.strain_topic = "/control_msg"
-        strain_sub = rospy.Subscriber(self.strain_topic,TensegrityStamped,self.callback)
+        self.strain_sub = rospy.Subscriber(TensegrityStamped,self.strain_topic,self.callback,10)
 
     def callback(self,strain_msg):
         self.capacitance = [sensor.capacitance for sensor in strain_msg.sensors]
 
 if __name__ == '__main__':
-    rospy.init_node('Calibrator')
+    rclpy.init()
     sensor_listener = SensorListener()
     keyboard_listener = keyboard.Listener(on_press=on_press)
     keyboard_listener.start()
@@ -108,7 +110,5 @@ if __name__ == '__main__':
         sensors = sys.argv[1]
     else:
         sensors = 'abcdefghi'
-
-    rospack = rospkg.RosPack()
-    package_path = rospack.get_path('tensegrity')
+    package_path = get_package_share_directory('tensegrity')
     calibrate(sensors,short_lengths,long_lengths,os.path.join(package_path,'calibration'))

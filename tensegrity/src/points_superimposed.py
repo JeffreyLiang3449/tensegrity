@@ -3,22 +3,23 @@ import os
 import cv2
 import sys
 import json
-import rospy
-import rospkg
+import rclpy
+from rclpy.node import Node
+from ament_index_python.packages import get_package_share_directory
 import numpy as np
 from math import ceil, sqrt
 from cv_bridge import CvBridge
 from sensor_msgs.msg import Image
 
 
-class Visualizer:
+class Visualizer(Node):
 	def __init__(self,trajectory,cam_intr,cam_extr):
 		# ROS node
-		rospy.init_node('test_trajectory')
+		super.__init__('test_trajectory')
 		sub_topic = '/rgb_images'
 		pub_topic = '/trajectory_test'
-		self.sub = rospy.Subscriber(sub_topic,Image,self.callback)
-		self.trajectory_pub = rospy.Publisher(pub_topic,Image,queue_size=10)
+		self.sub = self.create_subscription(Image,sub_topic,self.callback)
+		self.trajectory_pub = self.create_publisher(Image,pub_topic,10)
 		self.bridge = CvBridge()
 
 		# save trajectory in pixel coordinates 
@@ -523,10 +524,13 @@ if __name__ == '__main__':
 		error("You must choose a predefined trajectory.")
 
 	# get camera parameters
-	config_path = os.path.join(rospkg.RosPack().get_path('tensegrity_perception'),'configs/data_cfg.json')
+	config_path = os.path.join(get_package_share_directory('tensegrity_perception'),'configs/data_cfg.json')
 	data_cfg = json.load(open(config_path,'r'))
 	cam_intr = data_cfg.get('cam_intr')
 	cam_extr = data_cfg.get('cam_extr')
 
+	rclpy.init()
 	vis = Visualizer(trajectory,cam_intr,cam_extr)
-	rospy.spin()
+	rclpy.spin(vis)
+	vis.destroy_node()
+	rclpy.shutdown()

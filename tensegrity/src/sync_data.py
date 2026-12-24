@@ -10,8 +10,9 @@ from cv_bridge import CvBridge
 import cv2
 
 # ROS Messages
-import rospy
-import rospkg
+import rclpy
+from rclpy.node import Node
+from ament_index_python.packages import get_package_share_directory
 import message_filters
 from sensor_msgs.msg import Image
 # from geometry_msgs.msg import QuaternionStamped
@@ -19,10 +20,11 @@ from sensor_msgs.msg import Image
 from tensegrity.msg import TensegrityStamped, NodesStamped
 # from phasespace.msg import Markers
 
-class SyncDataWriter:
+class SyncDataWriter(Node):
 
     def __init__(self, output_dir='output'):
-        data_path = os.path.join(rospkg.RosPack().get_path('tensegrity'),'../../data/')
+        super.__init__('synchronizer')
+        data_path = os.path.join(get_package_share_directory('tensegrity'),'../../data/')
         output_dir = os.path.join(data_path,output_dir)
 
         self.bridge = CvBridge()
@@ -35,9 +37,9 @@ class SyncDataWriter:
         # self.imu_topic = "/imu_msg"
         # self.mocap_topic = "/phasespace_markers"
         self.reconstruction_topic = "/reconstruction_msg"
-        color_im_sub = message_filters.Subscriber(self.color_topic, Image)
-        depth_im_sub = message_filters.Subscriber(self.depth_topic, Image)
-        control_sub = message_filters.Subscriber(self.control_topic, TensegrityStamped)
+        color_im_sub = message_filters.Subscriber(self, Image, self.color_topic, qos_profile=10)
+        depth_im_sub = message_filters.Subscriber(self, Image, self.depth_topic, qos_profile=10)
+        control_sub = message_filters.Subscriber(self, TensegrityStamped, self.control_topic, qos_profile=10)
         # strain_sub = message_filters.Subscriber(self.strain_topic, SensorsStamped)
         # imu_sub = message_filters.Subscriber(self.imu_topic, ImuStamped)
         # mocap_sub = message_filters.Subscriber(self.mocap_topic, Markers)
@@ -61,6 +63,7 @@ class SyncDataWriter:
         os.mkdir(self.stamp_dir)
 
         self.count = 0
+        print("SyncDataWriter started! Waiting for messages.")
 
     def callback(self, color_msg, depth_msg, control_msg):
     # def callback(self, control_msg, reconstruction_msg):
@@ -105,18 +108,13 @@ class SyncDataWriter:
         json.dump(data,open(os.path.join(self.stamp_dir, str(self.count).zfill(4) + ".json"),'w'))
         self.count += 1
 
-    def run(self, rate):
-        print("SyncDataWriter started! Waiting for messages.")
-        while not rospy.is_shutdown():
-            rate.sleep()
-            # pass
-
 if __name__ == '__main__':
 
-    rospy.init_node('synchronizer')
-    rate = rospy.Rate(30)
+    rclpy.init()
     if len(sys.argv) > 1:
         writer = SyncDataWriter(output_dir=sys.argv[1])
     else:
         writer = SyncDataWriter(output_dir='output')
-    writer.run(rate)
+    rclpy.spin(writer)
+    writer.destroy_node()
+    rclpy.shutdown()

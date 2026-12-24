@@ -8,9 +8,10 @@ import xlrd
 import numpy as np
 from pynput import keyboard
 from scipy.spatial.transform import Rotation as R
-import rospy
-import rosnode
-import rospkg
+import rclpy
+from rclpy.node import Node
+from rclpy.wait_for_message import wait_for_message
+from ament_index_python.packages import get_package_share_directory
 import socket
 from std_msgs.msg import Float64MultiArray
 from sensor_msgs.msg import Image
@@ -28,8 +29,10 @@ class FileError(Exception):
 class S_Q_Pressed(Exception):
     pass
 
-class TensegrityRobot:
+class TensegrityRobot(Node):
     def __init__(self):
+        super.__init__('tensegrity')
+        self.service_name = "init_tracker"
         self.num_sensors = 9
         self.num_motors = 6
         self.num_imus = 2
@@ -69,7 +72,7 @@ class TensegrityRobot:
         self.action_sequence = [' _ ', ' _ ']
 
         # locate the ROS package
-        self.package_path = rospkg.RosPack().get_path('tensegrity')
+        self.package_path = get_package_share_directory('tensegrity')
 
         # RL
         fps = 8 # maybe lower because sometimes there are bigger gaps
@@ -115,14 +118,20 @@ class TensegrityRobot:
         print("Opened connection press s to stop motor and q to quit")
 
         # init tracker
-        if '/tracking_service' in rosnode.get_node_names():
+        if '/tracking_service' in [f"{ns.rstrip('/')}/{name}" for name, ns in self.get_node_names_and_namespaces()]:
             # self.trajectory = obstacle_trajectory
             self.init_tracker()
 
         # init target point
         if self.policy.target_pt is None:
-            _,_,endcaps = self.get_pose()
-            self.policy.reset_target_point(endcaps)
+            # _,_,endcaps = self.get_pose()
+            pose_future = self.get_pose()
+
+            def get_pose_callback(future):
+                _,_,endcaps = future.result()
+                self.policy.reset_target_point(endcaps)
+
+            pose_future.add_done_callback(get_pose_callback)
         
         # ctrl data recorder
         self.saved_data_dir = os.path.join('saved_data')
@@ -142,9 +151,9 @@ class TensegrityRobot:
         self.my_listener = keyboard.Listener(on_press=self.on_press, on_release=self.on_release)
         self.my_listener.start()
         
-        rospy.init_node('tensegrity')
-        self.control_pub = rospy.Publisher('control_msg', TensegrityStamped, queue_size=10) ## correct ??
-
+        self.control_pub = self.create_publisher(TensegrityStamped, 'control_msg', 10) ## correct ??
+        self.tracker_cli = self.create_client(InitTracker, self.service_name)
+        self.get_pose_request = self.create_client(GetPose, 'get_pose')
         calibration_file = os.path.join(self.package_path,'calibration/new_calibration.json')
         
         self.m, self.b = self.read_calibration_file(calibration_file)
@@ -235,7 +244,7 @@ class TensegrityRobot:
         # send ROS messages
         control_msg = TensegrityStamped()
         # get timestamp
-        timestamp = rospy.Time.now()
+        timestamp = self.get_clock().now()
         control_msg.header.stamp = timestamp
         # gait info
         info = Info()
@@ -743,8 +752,8 @@ class TensegrityRobot:
         cable_length_msg.data = self.length
 
         # get RGBD data
-        rgb_msg = rospy.wait_for_message('/rgb_images',Image,None)
-        depth_msg = rospy.wait_for_message('/depth_images',Image,None)
+        rgb_msg = wait_for_message(Image,self,'/rgb_images',qos_profile=10,time_to_wait=5.0)
+        depth_msg = wait_for_message(Image,'/depth_images',qos_profile=10,time_to_wait=5.0)
 
         # send trajectory or other points to be superimposed
         # trajectory_x = Float64MultiArray()
@@ -752,26 +761,29 @@ class TensegrityRobot:
         # trajectory_x.data = self.trajectory[:,0].tolist()
         # trajectory_y.data = self.trajectory[:,1].tolist()
 
-        request = InitTrackerRequest()
+        request = InitTracker.Request()
         request.rgb_im = rgb_msg
         request.depth_im = depth_msg
         request.cable_lengths = cable_length_msg
         # request.trajectory_x = trajectory_x
         # request.trajectory_y = trajectory_y
 
-        service_name = "init_tracker"
-        rospy.loginfo(f"Waiting for {service_name} service...")
-        rospy.wait_for_service(service_name)
-        rospy.loginfo(f"Found {service_name} service.")
+        while not self.tracker_cli.wait_for_service(timeout_sec=1.0):
+            self.get_logger().info(f"Waiting for {service_name} service...")
+        self.get_logger().info(f"Found {service_name} service.")
         try:
-            init_tracker_srv = rospy.ServiceProxy(service_name, InitTracker)
-            rospy.loginfo("Request sent. Waiting for response...")
-            response: InitTrackerResponse = init_tracker_srv(request)
-            rospy.loginfo(f"Got response. Request success: {response.success}")
-            return response.success
-        except rospy.ServiceException as e:
-            rospy.loginfo(f"Service call failed: {e}")
-        return False
+            service_future = self.tracker_cli.call_async(request)
+            self.get_logger().info("Request sent. Waiting for response...")
+
+            def service_callback(future):
+                self.get_logger().info(f"Got response. Request success: {response.success}")
+                response_success = response.success
+
+            service_future.add_done_callback(service_callback)
+            
+        except Exception as e:
+            self.get_logger().info(f"Service call failed: {e}")
+        return response_success
 
     def get_pose(self):
         service_name = "get_pose"
@@ -779,34 +791,41 @@ class TensegrityRobot:
         vectors = np.array([[0.0,0.0,0.0]])
         centers = []
         endcaps = []
-        try:
-            request = GetPoseRequest()
-            get_pose_srv = rospy.ServiceProxy(service_name, GetPose)
-            rospy.loginfo("Request sent. Waiting for response...")
-            response: GetPoseResponse = get_pose_srv(request)
-            rospy.loginfo(f"Got response. Request success: {response.success}")
-            if response.success:
-                for pose in response.poses:
-                    
-                    rotation_matrix = R.from_quat([pose.orientation.x, pose.orientation.y, pose.orientation.z,pose.orientation.w]).as_matrix()
-                    
-                    unit_vector = rotation_matrix[:,2]
-                    center = [pose.position.x,pose.position.y,pose.position.z]
-                    endcaps.append(np.array(center) + L/2*unit_vector)
-                    endcaps.append(np.array(center) - L/2*unit_vector)
-                    
-                    centers.append(center)
-                    vectors += unit_vector
-            COM = np.mean(np.array(centers),axis=0)
-            principal_axis = vectors/np.linalg.norm(vectors)
-            endcaps = np.array(endcaps)/100 # convert to meters
-            # reformat COM and PA
-            COM = np.reshape(COM[0:2],(2,1))
-            principal_axis = principal_axis[:,0:2]
-            principal_axis = np.reshape(principal_axis,(2,1))
-        except rospy.ServiceException as e:
-            rospy.loginfo(f"Service call failed: {e}")
-        return COM, principal_axis, endcaps
+
+        request = GetPose.Request()
+        service_future = self.get_pose_request.call_async(request)
+		self.get_logger().info("Request sent. Waiting for response...")
+		pose_future = Future()
+
+        def calc_pose(future):
+            self.get_logger().info(f"Got response. Request success: {response.success}")
+            try:
+                response = future.result()
+                if response.success:
+                    for pose in response.poses:
+                        
+                        rotation_matrix = R.from_quat([pose.orientation.x, pose.orientation.y, pose.orientation.z,pose.orientation.w]).as_matrix()
+                        
+                        unit_vector = rotation_matrix[:,2]
+                        center = [pose.position.x,pose.position.y,pose.position.z]
+                        endcaps.append(np.array(center) + L/2*unit_vector)
+                        endcaps.append(np.array(center) - L/2*unit_vector)
+                        
+                        centers.append(center)
+                        vectors += unit_vector
+                COM = np.mean(np.array(centers),axis=0)
+                principal_axis = vectors/np.linalg.norm(vectors)
+                endcaps = np.array(endcaps)/100 # convert to meters
+                # reformat COM and PA
+                COM = np.reshape(COM[0:2],(2,1))
+                principal_axis = principal_axis[:,0:2]
+                principal_axis = np.reshape(principal_axis,(2,1))
+                pose_future.set_result((COM, principal_axis, endcaps))
+            except Exception as e:
+                self.get_logger().info(f"Service call failed: {e}")
+
+        service_future.add_done_callback(calc_pose)
+		return pose_future
             
     def run(self):
         while not self.quitting :

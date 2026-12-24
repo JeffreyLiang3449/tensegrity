@@ -8,9 +8,9 @@ import xlrd
 import numpy as np
 from pynput import keyboard
 from scipy.spatial.transform import Rotation as R
-import rospy
-import rosnode
-import rospkg
+import rclpy
+from rclpy.node import Node
+from ament_index_python.packages import get_package_share_directory
 import socket
 from std_msgs.msg import Float64MultiArray
 from sensor_msgs.msg import Image
@@ -27,8 +27,10 @@ class FileError(Exception):
 class S_Q_Pressed(Exception):
     pass
 
-class TensegrityRobot:
+class TensegrityRobot(Node):
     def __init__(self):
+        super.__init__('tensegrity')
+        self.service_name = "init_tracker"
         self.num_sensors = 9
         self.num_motors = 6
         self.num_imus = 2
@@ -105,13 +107,14 @@ class TensegrityRobot:
         print("Opened connection press s to stop motor and q to quit")
 
         # init tracker
-        if '/tracking_service' in rosnode.get_node_names():
+        if '/tracking_service' in [f"{ns.rstrip('/')}/{name}" for name, ns in self.get_node_names_and_namespaces()]:
             self.trajectory = obstacle_trajectory
             self.init_tracker()
         
         # communicating with the planner
-        self.action_sub = rospy.Subscriber('/action_msg',Action,self.mpc_callback)
-        self.state_pub = rospy.Publisher('/state_msg',State,queue_size=10)
+        self.action_sub = self.create_subscription(Action,'/action_msg',self.mpc_callback,10)
+        self.state_pub = self.create_publisher(State,'/state_msg',10)
+        self.tracker_cli = self.create_client(InitTracker, self.service_name)
         self.COMs = []
         self.PAs = []
         self.next_states = None
@@ -122,9 +125,9 @@ class TensegrityRobot:
         self.my_listener.start()
         
         rospy.init_node('tensegrity')
-        self.control_pub = rospy.Publisher('control_msg', TensegrityStamped, queue_size=10) ## correct ??
+        self.control_pub = self.create_publisher(TensegrityStamped, 'control_msg', 10) ## correct ??
 
-        package_path = rospkg.RosPack().get_path('tensegrity')
+        package_path = get_package_share_directory('tensegrity')
         calibration_file = os.path.join(package_path,'calibration/new_calibration.json')
         
         self.m, self.b = self.read_calibration_file(calibration_file)
@@ -215,7 +218,7 @@ class TensegrityRobot:
         # send ROS messages
         control_msg = TensegrityStamped()
         # get timestamp
-        timestamp = rospy.Time.now()
+        timestamp = self.get_clock().now()
         control_msg.header.stamp = timestamp
         # gait info
         info = Info()
@@ -743,26 +746,29 @@ class TensegrityRobot:
         trajectory_x.data = self.trajectory[:,0].tolist()
         trajectory_y.data = self.trajectory[:,1].tolist()
 
-        request = InitTrackerRequest()
+        request = InitTracker.Request()
         request.rgb_im = rgb_msg
         request.depth_im = depth_msg
         request.cable_lengths = cable_length_msg
         request.trajectory_x = trajectory_x
         request.trajectory_y = trajectory_y
-
-        service_name = "init_tracker"
-        rospy.loginfo(f"Waiting for {service_name} service...")
-        rospy.wait_for_service(service_name)
-        rospy.loginfo(f"Found {service_name} service.")
+        response_success = False
+        while not self.tracker_cli.wait_for_service(timeout_sec=1.0):
+            self.get_logger().info(f"Waiting for {service_name} service...")
+        self.get_logger().info(f"Found {service_name} service.")
         try:
-            init_tracker_srv = rospy.ServiceProxy(service_name, InitTracker)
-            rospy.loginfo("Request sent. Waiting for response...")
-            response: InitTrackerResponse = init_tracker_srv(request)
-            rospy.loginfo(f"Got response. Request success: {response.success}")
-            return response.success
-        except rospy.ServiceException as e:
-            rospy.loginfo(f"Service call failed: {e}")
-        return False
+            service_future = self.tracker_cli.call_async(request)
+            self.get_logger().info("Request sent. Waiting for response...")
+
+            def service_callback(future):
+                self.get_logger().info(f"Got response. Request success: {response.success}")
+                response_success = response.success
+
+            service_future.add_done_callback(service_callback)
+            
+        except Exception as e:
+            self.get_logger().info(f"Service call failed: {e}")
+        return response_success
             
     def run(self):
         while not self.quitting :
@@ -784,5 +790,6 @@ class TensegrityRobot:
             
         
 if __name__ == '__main__':
+    rclpy.init()
     tensegrity_robot = TensegrityRobot()
     tensegrity_robot.run()

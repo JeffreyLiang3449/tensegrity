@@ -6,8 +6,8 @@ from math import sqrt
 from scipy.spatial.transform import Rotation as R
 
 # ROS
-import rospy
-import rosnode
+import rclpy
+from rclpy.node import Node
 import message_filters
 from tensegrity.msg import TensegrityStamped, SensorsStamped, ImuStamped, Node, NodesStamped
 # from phasespace.msg import Markers
@@ -22,25 +22,26 @@ def to_centroid(points):
     centroid = np.mean(points,axis=0)
     return points - centroid
 
-class ReconstructionListener:
+class ReconstructionListener(Node):
 
     def __init__(self,kabsch_file=None,outdir=None):
+        super.__init__('reconstruction_listener')
         self.count = 0
         self.outdir = outdir
         self.reconstruction_topic = 'reconstruction_msg'
-        self.reconstruction_pub = rospy.Publisher(self.reconstruction_topic,NodesStamped,queue_size=10)
+        self.reconstruction_pub = self.create_publisher(NodesStamped,self.reconstruction_topic,10)
 
         self.strain_topic = "/control_msg"
-        strain_sub = message_filters.Subscriber(self.strain_topic, TensegrityStamped)
+        strain_sub = message_filters.Subscriber(self, TensegrityStamped, self.strain_topic, qos_profile=10)
         
-        # self.imu_topic = "/imu_msg"
-        # imu_sub = message_filters.Subscriber(self.imu_topic, ImuStamped)
+        self.imu_topic = "/imu_msg"
+        imu_sub = message_filters.Subscriber(self, ImuStamped, self.imu_topic, qos_profile=10)
         self.inNodes_3 = inNodes_3
         self.angle0 = [0,0,0]
 
-        if '/phasespace_node' in rosnode.get_node_names():
+        if '/phasespace_node' in [f"{ns.rstrip('/')}/{name}" for name, ns in self.get_node_names_and_namespaces()]:
             self.mocap_topic = "/phasespace_markers"
-            mocap_sub = message_filters.Subscriber(self.mocap_topic, Markers)
+            mocap_sub = message_filters.Subscriber(self, Markers, self.mocap_topic, qos_profile=10)
             self.kabsch_file = kabsch_file
 
             # data synchronizer with mocap
@@ -82,7 +83,7 @@ class ReconstructionListener:
 
             # publish
             reconstruction_msg = NodesStamped()
-            # reconstruction_msg.header.stamp = rospy.Time.now()
+            # reconstruction_msg.header.stamp = self.get_clock().now()
             reconstruction_msg.header = strain_msg.header
             for node_id in range(array.shape[0]):
             	node = Node()
@@ -133,7 +134,7 @@ class ReconstructionListener:
 
         # publish
         reconstruction_msg = NodesStamped()
-        # reconstruction_msg.header.stamp = rospy.Time.now()
+        # reconstruction_msg.header.stamp = self.get_clock().now()
         reconstruction_msg.header = strain_msg.header
         for node_id in range(array.shape[0]):
         	node = Node()
@@ -160,13 +161,8 @@ class ReconstructionListener:
             self.count += 1
             print("writing data file " + str(self.count))
 
-    def run(self, rate):
-        print("ReconstructionListener started! Waiting for messages.")
-        while not rospy.is_shutdown():
-            rate.sleep()
-
 if __name__ == '__main__':
-    rospy.init_node('reconstruction_listener')
+    rclpy.init()
 
     if len(sys.argv) > 1:
         kabsch_file = sys.argv[1]
@@ -183,5 +179,6 @@ if __name__ == '__main__':
 	# 	listener = ReconstructionListener()
 
     listener = ReconstructionListener(kabsch_file=kabsch_file,outdir=outdir)
-    rate = rospy.Rate(30)
-    listener.run(rate)
+    rclpy.spin(listener)
+    listener.destroy_node()
+    rclpy.shutdown()
