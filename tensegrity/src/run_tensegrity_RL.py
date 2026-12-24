@@ -10,6 +10,7 @@ from pynput import keyboard
 from scipy.spatial.transform import Rotation as R
 import rclpy
 from rclpy.node import Node
+from rclpy.task import Future
 from rclpy.wait_for_message import wait_for_message
 from ament_index_python.packages import get_package_share_directory
 import socket

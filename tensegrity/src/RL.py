@@ -3,6 +3,7 @@ import os
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.task import Future
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Point
 from tensegrity.msg import State, Action
